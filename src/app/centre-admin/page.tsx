@@ -14,8 +14,11 @@ import { StatCard } from "@/components/stat-card";
 import { InsightBanner } from "@/components/insight-banner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { MonthlyHighlightsFeed } from "@/components/monthly-highlights/monthly-highlights-feed";
-import { NewsEventsFeed } from "@/components/news-events/news-events-feed";
+import {
+  MonthlyHighlightsFeed,
+  preloadMonthlyHighlightsFeed,
+} from "@/components/monthly-highlights/monthly-highlights-feed";
+import { NewsEventsFeed, preloadNewsEventsFeed } from "@/components/news-events/news-events-feed";
 
 const QUICK_ACTIONS = [
   { href: "/centre-admin/players/new", label: "Add Player", icon: UserPlus },
@@ -29,6 +32,12 @@ export default async function CentreAdminDashboard() {
   const canEdit = centreAdmin.role === "centre_admin";
   const supabase = await createClient();
   const centreId = centreAdmin.centre_id!;
+
+  // Start both feed queries now so they run alongside the counts below,
+  // rather than only after this component returns. The feeds below receive
+  // no centreId (RLS scopes them), so preload with undefined to match.
+  preloadNewsEventsFeed(centreAdmin.id, undefined);
+  preloadMonthlyHighlightsFeed(centreAdmin.id, undefined);
 
   const [players, batches, staff, checkedIn] = await Promise.all([
     supabase

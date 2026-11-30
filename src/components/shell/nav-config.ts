@@ -16,6 +16,7 @@ import {
   Mail,
   Megaphone,
   Newspaper,
+  Send,
 } from "lucide-react";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon };
@@ -74,7 +75,10 @@ export const CENTRE_ADMIN_NAV: NavGroup[] = [
   },
   {
     label: "Insights",
-    items: [{ href: "/centre-admin/email-analytics", label: "Email Analytics", icon: Mail }],
+    items: [
+      { href: "/centre-admin/bulk-mail", label: "Bulk Mail", icon: Send },
+      { href: "/centre-admin/email-analytics", label: "Email Analytics", icon: Mail },
+    ],
   },
 ];
 

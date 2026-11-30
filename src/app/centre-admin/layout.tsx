@@ -21,12 +21,16 @@ export default async function CentreAdminLayout({
   const profile = await requireRole("centre_admin", "staff", "finance");
 
   const supabase = await createClient();
-  const { data: centre } = profile.centre_id
-    ? await supabase.from("centres").select("name").eq("id", profile.centre_id).maybeSingle()
-    : { data: null };
+  // Both lookups depend only on the profile, so they run concurrently —
+  // one database round trip instead of two on every centre-admin page.
+  const [{ data: centre }, avatarUrl] = await Promise.all([
+    profile.centre_id
+      ? supabase.from("centres").select("name").eq("id", profile.centre_id).maybeSingle()
+      : { data: null },
+    getOwnAvatarUrl(profile.id),
+  ]);
 
   const { title, dateLine } = buildGreeting(profile.full_name || "there", centre?.name);
-  const avatarUrl = await getOwnAvatarUrl(profile.id);
 
   return (
     <AppShell

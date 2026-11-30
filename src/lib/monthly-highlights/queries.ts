@@ -64,7 +64,15 @@ export async function getMonthlyHighlights(
     query = query.eq("monthly_highlight_centres.centre_id", centreId);
   }
 
-  const { data, count } = await query.order("created_at", { ascending: false }).range(from, to);
+  // The dismissals lookup depends only on the viewer's id, not on the page
+  // of items, so it runs concurrently with the main query instead of after
+  // it — one round trip to the database instead of two.
+  const [{ data, count }, dismissals] = await Promise.all([
+    query.order("created_at", { ascending: false }).range(from, to),
+    dismissedFor
+      ? supabase.from("monthly_highlight_dismissals").select("monthly_highlight_id").eq("user_id", dismissedFor)
+      : null,
+  ]);
 
   let highlights: MonthlyHighlightListItem[] = (data ?? []).map((h) => ({
     id: h.id,
@@ -76,12 +84,8 @@ export async function getMonthlyHighlights(
     centres: h.monthly_highlight_centres.map((link) => link.centres),
   }));
 
-  if (dismissedFor) {
-    const { data: dismissals } = await supabase
-      .from("monthly_highlight_dismissals")
-      .select("monthly_highlight_id")
-      .eq("user_id", dismissedFor);
-    const dismissedIds = new Set((dismissals ?? []).map((d) => d.monthly_highlight_id));
+  if (dismissals) {
+    const dismissedIds = new Set((dismissals.data ?? []).map((d) => d.monthly_highlight_id));
     highlights = highlights.filter((h) => !dismissedIds.has(h.id));
   }
 
