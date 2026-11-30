@@ -229,6 +229,67 @@ export async function sendAccountInviteEmail(params: {
   });
 }
 
+// Sent by Bulk Mail → Send Passwords. The link is the same Supabase one-time
+// recovery link sendEmailChangedEmail uses (generatePasswordSetupLink), so it
+// expires, is single-use, and is not a credential this app minted. Not
+// idempotency-keyed: re-sending is a legitimate repeat with a fresh link.
+export async function sendPasswordResetLinkEmail(params: {
+  to: string;
+  fullName: string;
+  resetUrl: string;
+  recipientProfileId: string | null;
+  centreId: string;
+}) {
+  const { to, fullName, resetUrl, recipientProfileId, centreId } = params;
+  const subject = "Set a new password for your account";
+
+  await sendTransactionalEmail({
+    to,
+    subject,
+    emailType: "bulk_password_reset",
+    recipientProfileId,
+    centreId,
+    html: `
+      <p>Hi ${escapeHtml(fullName)},</p>
+      <p>Your centre has asked you to set a new password. Use this one-time link to choose it: <a href="${escapeHtml(resetUrl)}">Set your password</a>. It expires shortly and can only be used once.</p>
+      <p>Once it's set, sign in with <strong>${escapeHtml(to)}</strong> and your new password.</p>
+      <p>If the link has expired, use "Forgot password?" on the sign-in page.</p>
+    `,
+    text: [
+      `Hi ${fullName},`,
+      "",
+      "Your centre has asked you to set a new password. Use this one-time link to choose it (it expires shortly and can only be used once):",
+      resetUrl,
+      "",
+      `Once it's set, sign in with ${to} and your new password.`,
+      "",
+      'If the link has expired, use "Forgot password?" on the sign-in page.',
+    ].join("\n"),
+  });
+}
+
+// Sent by Bulk Mail → Custom Email. Subject and body are typed by a Centre
+// Admin, so the body is escaped (line breaks kept) like every other value here.
+export async function sendCustomEmail(params: {
+  to: string;
+  subject: string;
+  body: string;
+  recipientProfileId: string | null;
+  centreId: string;
+}) {
+  const { to, subject, body, recipientProfileId, centreId } = params;
+
+  await sendTransactionalEmail({
+    to,
+    subject,
+    emailType: "bulk_custom",
+    recipientProfileId,
+    centreId,
+    html: `<div style="white-space:pre-wrap">${escapeHtml(body)}</div>`,
+    text: body,
+  });
+}
+
 // Sent to the NEW address after an administrator has changed the login email
 // on someone else's account and every database/auth write for that change has
 // already succeeded (see updateParentProfile).

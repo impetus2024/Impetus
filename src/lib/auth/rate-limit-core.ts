@@ -40,6 +40,8 @@ export const CONFIGS: Record<string, Config> = {
   loginacct: { maxAttempts: 15, windowMs: 15 * 60 * 1000 },
   resetip: { maxAttempts: 10, windowMs: 15 * 60 * 1000 },
   resetacct: { maxAttempts: 10, windowMs: 15 * 60 * 1000 },
+  // Bulk Mail sends per Centre Admin: each one can email a whole centre.
+  bulkmail: { maxAttempts: 10, windowMs: 60 * 60 * 1000 },
 };
 export const DEFAULT_CONFIG: Config = { maxAttempts: 5, windowMs: 15 * 60 * 1000 };
 

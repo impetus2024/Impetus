@@ -58,7 +58,15 @@ export async function getNewsEvents(
     query = query.eq("news_event_centres.centre_id", centreId);
   }
 
-  const { data, count } = await query.order("created_at", { ascending: false }).range(from, to);
+  // The dismissals lookup depends only on the viewer's id, not on the page
+  // of items, so it runs concurrently with the main query instead of after
+  // it — one round trip to the database instead of two.
+  const [{ data, count }, dismissals] = await Promise.all([
+    query.order("created_at", { ascending: false }).range(from, to),
+    dismissedFor
+      ? supabase.from("news_event_dismissals").select("news_event_id").eq("user_id", dismissedFor)
+      : null,
+  ]);
 
   let newsEvents: NewsEventListItem[] = (data ?? []).map((n) => ({
     id: n.id,
@@ -71,12 +79,8 @@ export async function getNewsEvents(
     centres: n.news_event_centres.map((link) => link.centres),
   }));
 
-  if (dismissedFor) {
-    const { data: dismissals } = await supabase
-      .from("news_event_dismissals")
-      .select("news_event_id")
-      .eq("user_id", dismissedFor);
-    const dismissedIds = new Set((dismissals ?? []).map((d) => d.news_event_id));
+  if (dismissals) {
+    const dismissedIds = new Set((dismissals.data ?? []).map((d) => d.news_event_id));
     newsEvents = newsEvents.filter((n) => !dismissedIds.has(n.id));
   }
 

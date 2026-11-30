@@ -64,6 +64,9 @@ test.describe("parent login email safety", () => {
   // Throwaway row for the DELETE + re-INSERT regression test; deleted there,
   // and swept by cleanupFixtures in case that test dies mid-sequence.
   let reinsertFixtureId = "";
+  // Player created by the centre admin in that test; it can no longer delete
+  // it itself, so cleanupFixtures removes it (player_batches rows cascade).
+  let freshFixtureId = "";
 
   const admin = () => adminClient();
 
@@ -196,6 +199,9 @@ test.describe("parent login email safety", () => {
     });
     await safeDelete(async () => {
       if (reinsertFixtureId) await db.from("players").delete().eq("id", reinsertFixtureId);
+    });
+    await safeDelete(async () => {
+      if (freshFixtureId) await db.from("players").delete().eq("id", freshFixtureId);
     });
     await safeDelete(async () => {
       if (parentId) await db.auth.admin.deleteUser(parentId);
@@ -430,6 +436,9 @@ test.describe("parent login email safety", () => {
   // 20261004000000_prevent_player_id_reinsert.sql). This runs against the
   // real local Data API with the centre admin's own session — the exact
   // client a hand-rolled attack would use, no mocked database.
+  // Since 20261130000000_revoke_direct_data_api_deletes.sql the DELETE half is
+  // refused too: authenticated no longer holds DELETE on players. Both halves
+  // are still checked independently, so either guard alone failing is caught.
   test("a centre admin cannot change parent_email by DELETE + re-INSERT with the same id", async () => {
     const authed = await centreAdminDataClient();
     const forgedEmail = `bypass-reinsert-${stamp}@impetus.local`;
@@ -450,10 +459,21 @@ test.describe("parent login email safety", () => {
     expect(seedError).toBeNull();
     reinsertFixtureId = seeded!.id;
 
-    // Step 1 of the bypass: the delete half still goes through — RLS is FOR
-    // ALL for this centre's rows and deletion itself is not what's blocked.
+    // Step 1 of the bypass: the delete half is refused at the privilege level
+    // (checked before RLS), and the row is untouched.
     const { error: deleteError } = await authed.from("players").delete().eq("id", reinsertFixtureId);
-    expect(deleteError).toBeNull();
+    expect(deleteError).not.toBeNull();
+    expect(deleteError?.message ?? "").toMatch(/permission denied for table players/i);
+    const { data: survivor } = await admin()
+      .from("players")
+      .select("id, parent_email")
+      .eq("id", reinsertFixtureId)
+      .single();
+    expect(survivor).toEqual({ id: reinsertFixtureId, parent_email: parentOriginalEmail });
+
+    // Simulate a delete that got through some other way (service role), so
+    // the re-insert guard is still exercised against a dead id.
+    expect((await admin().from("players").delete().eq("id", reinsertFixtureId)).error).toBeNull();
 
     // Step 2: re-inserting that SAME id with a different parent_email must be
     // refused outright — no row, no in-place email rewrite.
@@ -487,11 +507,46 @@ test.describe("parent login email safety", () => {
       .single();
     expect(freshError).toBeNull();
     expect(fresh!.id).toBeTruthy();
+    freshFixtureId = fresh!.id;
 
-    // …and so does deleting that fresh row: the fix blocks id re-use, not
-    // player deletion itself.
-    const { error: freshDeleteError } = await authed.from("players").delete().eq("id", fresh!.id);
-    expect(freshDeleteError).toBeNull();
+    // …and the other writes the player actions make with this same session
+    // still work: updatePlayer's UPDATE, syncPlayerBatches' delete + re-insert
+    // of player_batches (the one table that keeps DELETE for authenticated),
+    // and setPlayerActive's soft removal. Hard-deleting a player stays refused.
+    const { error: updateError } = await authed
+      .from("players")
+      .update({ name: `E2E Fresh Player Renamed ${stamp}` })
+      .eq("id", freshFixtureId)
+      .eq("centre_id", centreId);
+    expect(updateError).toBeNull();
+
+    const { data: batch } = await admin().from("batches").select("id").eq("centre_id", centreId).limit(1).single();
+    expect(batch?.id).toBeTruthy();
+    const membership = { player_id: freshFixtureId, batch_id: batch!.id, centre_id: centreId };
+    expect((await authed.from("player_batches").insert(membership)).error).toBeNull();
+    expect((await authed.from("player_batches").delete().eq("player_id", freshFixtureId)).error).toBeNull();
+    expect((await authed.from("player_batches").insert(membership)).error).toBeNull();
+    const { data: memberships } = await admin()
+      .from("player_batches")
+      .select("batch_id")
+      .eq("player_id", freshFixtureId);
+    expect(memberships).toEqual([{ batch_id: batch!.id }]);
+
+    const { error: deactivateError } = await authed
+      .from("players")
+      .update({ is_active: false })
+      .eq("id", freshFixtureId)
+      .eq("centre_id", centreId);
+    expect(deactivateError).toBeNull();
+
+    const { error: freshDeleteError } = await authed.from("players").delete().eq("id", freshFixtureId);
+    expect(freshDeleteError?.message ?? "").toMatch(/permission denied for table players/i);
+    const { data: saved } = await admin()
+      .from("players")
+      .select("name, is_active")
+      .eq("id", freshFixtureId)
+      .single();
+    expect(saved).toEqual({ name: `E2E Fresh Player Renamed ${stamp}`, is_active: false });
   });
 
   test("a case-only edit of the parent email is not an email change", async ({ page }) => {
